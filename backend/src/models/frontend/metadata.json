@@ -1,0 +1,5 @@
+{
+  "name": "J.O.B.S. AI Command Center",
+  "description": "Autonomous Career Agent Platform Dashboard. Manage your AI job search fleet, analyze CVs with Gemini, and track application status in real-time.",
+  "requestFramePermissions": []
+}

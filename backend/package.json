@@ -1,0 +1,28 @@
+{
+  "name": "jobs-ai-backend",
+  "version": "1.0.0",
+  "description": "Autonomous Career Agent Platform Backend",
+  "main": "src/server.js",
+  "type": "module",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "nodemon src/server.js",
+    "build": "npx playwright install chromium"
+  },
+  "dependencies": {
+    "@google/genai": "^0.0.1",
+    "axios": "^1.6.2",
+    "bcryptjs": "^2.4.3",
+    "bullmq": "^5.1.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.3.1",
+    "express": "^4.18.2",
+    "googleapis": "^128.0.0",
+    "mongoose": "^8.0.1",
+    "nodemailer": "^6.9.7",
+    "playwright": "^1.40.0"
+  }
+}
