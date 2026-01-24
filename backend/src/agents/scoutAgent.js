@@ -1,101 +1,121 @@
 import { chromium } from 'playwright';
 import Job from '../models/Job.js';
+import Integration from '../models/Integration.js';
 
 /**
- * Scout Agent
- * Uses Playwright to browse job boards.
- * UPDATED: Added stealth headers and random mouse movements.
+ * Scout Agent - Advanced Stealth Mode
+ * Uses Session Injection to browse LinkedIn/Google Jobs as the user.
  */
 export const scoutJobs = async (userId, preferences) => {
-  console.log('[Scout] Launching stealth browser...');
+  console.log(`[Scout] 🕵️‍♂️ Initializing Stealth Ops for User ${userId}...`);
   
-  // Real Chrome arguments to avoid bot detection
+  // 1. Retrieve the Session
+  const linkedInSession = await Integration.findOne({ userId, provider: 'linkedin' });
+  
+  if (!linkedInSession || !linkedInSession.sessionCookies || linkedInSession.sessionCookies.length === 0) {
+    console.warn(`[Scout] ❌ ABORT: No LinkedIn Session Cookies found.`);
+    return [];
+  }
+
   const browser = await chromium.launch({ 
-    headless: true, // Keep headless for server, but use stealth args
+    headless: true,
     args: [
       '--disable-blink-features=AutomationControlled',
-      '--no-sandbox',
-      '--disable-setuid-sandbox'
+      '--no-sandbox', 
+      '--disable-setuid-sandbox',
     ]
   });
-  
+
   const context = await browser.newContext({
-    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-    viewport: { width: 1920, height: 1080 },
-    locale: 'en-US',
-    timezoneId: 'America/New_York'
+    userAgent: linkedInSession.userAgent || 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    viewport: { width: 1440, height: 900 },
   });
+
+  // 2. Inject Cookies
+  await context.addCookies(linkedInSession.sessionCookies);
 
   const page = await context.newPage();
-
-  // Add init script to mask webdriver
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'webdriver', {
-      get: () => undefined,
-    });
-  });
-
   const foundJobs = [];
 
   try {
-    // GLOBAL & ENTRY LEVEL LOGIC
-    // If no location provided, default to worldwide/remote
-    const locationPart = preferences.location 
-        ? preferences.location 
-        : "Remote OR Worldwide OR Global";
+    const keywords = encodeURIComponent(preferences.role || "Software Engineer");
+    const location = encodeURIComponent(preferences.location || "Remote");
+    const targetUrl = `https://www.linkedin.com/jobs/search/?keywords=${keywords}&location=${location}&f_AL=true&origin=JOB_SEARCH_PAGE_SEARCH_BUTTON`;
+
+    console.log(`[Scout] Navigating to feed...`);
+    await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+
+    // Check Login State
+    const loginButton = page.locator('a.nav__button-secondary'); // "Sign in" button class usually
+    if (await loginButton.count() > 0) {
+        console.error('[Scout] ⚠️ Cookie Invalid: Redirected to guest page.');
+        linkedInSession.status = 'expired';
+        await linkedInSession.save();
+        return [];
+    }
+
+    // Scroll to populate feed
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight / 2));
+    await page.waitForTimeout(2000);
+
+    // Get Job Cards - Try multiple selectors as LI changes them often
+    let jobCards = await page.locator('.job-card-container').all();
+    if (jobCards.length === 0) {
+        // Fallback for different LI layout
+        jobCards = await page.locator('li.occludable-update').all();
+    }
     
-    // Force "Entry Level" into query to help the 17yo candidate
-    const rolePart = `${preferences.role} Entry Level`;
-
-    const query = `${rolePart} jobs ${locationPart}`;
-    const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}&ibp=htl;jobs`;
-    
-    console.log(`[Scout] Global Search: ${searchUrl}`);
-    await page.goto(searchUrl, { waitUntil: 'networkidle' });
-
-    // Human behavior simulation
-    await page.mouse.move(100, 100);
-    await page.waitForTimeout(1000 + Math.random() * 2000);
-
-    // Selector for Google Jobs cards (This class name changes often, robust systems use text search)
-    // We look for list items that likely contain job info
-    const jobCards = await page.locator('li').all(); 
-
-    console.log(`[Scout] Found ${jobCards.length} potential elements. Filtering...`);
+    console.log(`[Scout] Found ${jobCards.length} potential cards.`);
 
     let count = 0;
     for (const card of jobCards) {
-      if (count >= 5) break;
+      if (count >= 5) break; 
 
-      const text = await card.innerText();
-      if (!text.includes('Apply') && !text.includes('ago')) continue; // Basic filter
+      try {
+          await card.scrollIntoViewIfNeeded();
+          await card.click();
+          await page.waitForTimeout(2000); // Wait for detail panel
 
-      // Extraction (Heuristic)
-      const lines = text.split('\n');
-      const title = lines[0]; 
-      const company = lines[1] || "Unknown Company";
-      
-      // Check duplicate
-      const exists = await Job.findOne({ userId, title, company });
-      if (!exists) {
-        const job = await Job.create({
-          userId,
-          title,
-          company,
-          description: "Details available on click...", // Deep scraping requires clicking each card
-          source: 'Google Jobs',
-          location: preferences.location || "Global/Remote", // Default label
-          url: page.url(),
-          status: 'scouted'
-        });
-        foundJobs.push(job);
-        console.log(`[Scout] + Added: ${title} at ${company}`);
-        count++;
+          // Extract Data using Text Locators (More robust than classes)
+          // We look for the Header inside the details pane
+          const detailsPane = page.locator('.jobs-search__job-details--container, .job-view-layout');
+          
+          let title = await detailsPane.locator('h2').first().innerText().catch(() => 'Unknown Role');
+          let company = await detailsPane.locator('.job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name').first().innerText().catch(() => 'Unknown Company');
+          
+          const currentUrl = page.url();
+
+          // Deduplication
+          const exists = await Job.findOne({ userId, title, company });
+          
+          if (!exists && title !== 'Unknown Role') {
+              // Get Description
+              const description = await detailsPane.locator('#job-details, .jobs-description__content').innerText().catch(() => '');
+
+              if (description) {
+                  await Job.create({
+                      userId,
+                      title: title.replace('\n', ' ').trim(),
+                      company: company.replace('\n', ' ').trim(),
+                      description: description.substring(0, 5000), // Mongo limit safety
+                      source: 'LinkedIn',
+                      location: preferences.location,
+                      url: currentUrl,
+                      status: 'scouted'
+                  });
+                  console.log(`[Scout] 🎯 Captured: ${title} @ ${company}`);
+                  foundJobs.push({ title, company });
+                  count++;
+              }
+          }
+      } catch (e) {
+          // console.error('Card scrape error', e.message);
+          continue;
       }
     }
 
   } catch (error) {
-    console.error('[Scout] Error during scouting:', error);
+    console.error('[Scout] Critical:', error.message);
   } finally {
     await browser.close();
   }

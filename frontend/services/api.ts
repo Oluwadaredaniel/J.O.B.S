@@ -1,16 +1,10 @@
 
 // DYNAMIC CONFIGURATION
-// Priority: 
-// 1. VITE_API_URL environment variable (Best for Vercel)
-// 2. Localhost fallback
 const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-
-// If you set VITE_API_URL in Vercel, it will use that. Otherwise it toggles based on localhost.
 const API_URL = (import.meta as any).env.VITE_API_URL || (isLocal 
   ? 'http://localhost:5000/api' 
-  : 'https://jobs-ai-backend.onrender.com/api'); // Default fallback
+  : 'https://jobs-ai-backend.onrender.com/api'); 
 
-// Helper for headers
 const getHeaders = (token: string) => ({
   'Content-Type': 'application/json',
   'Authorization': `Bearer ${token}`
@@ -39,7 +33,6 @@ export const api = {
   },
 
   googleAuth: async (credential: string) => {
-    // Send the JWT credential from Google to our backend
     const res = await fetch(`${API_URL}/auth/google`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -122,7 +115,6 @@ export const api = {
     return res.json();
   },
 
-  // AI Services
   improveContent: async (token: string, content: string, context: string) => {
     const res = await fetch(`${API_URL}/ai/improve-content`, {
       method: 'POST',
@@ -140,6 +132,17 @@ export const api = {
     return res.json();
   },
 
+  // THE GOD MODE FUNCTION
+  saveSession: async (token: string, provider: string, cookieString: string) => {
+    const res = await fetch(`${API_URL}/integrations/session`, {
+      method: 'POST',
+      headers: getHeaders(token),
+      body: JSON.stringify({ provider, cookieString }),
+    });
+    if (!res.ok) throw new Error('Failed to save session');
+    return res.json();
+  },
+
   toggleIntegration: async (token: string, provider: string, action: 'connect' | 'disconnect') => {
     const res = await fetch(`${API_URL}/integrations/${action}`, {
       method: 'POST',
@@ -149,7 +152,6 @@ export const api = {
     return res.json();
   },
 
-  // NEW: Connect Google with Auth Code (Permissions Flow)
   connectGoogle: async (token: string, code: string) => {
     const res = await fetch(`${API_URL}/integrations/connect`, {
       method: 'POST',
